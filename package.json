@@ -1,0 +1,46 @@
+{
+  "name": "signalk-alpicool",
+  "version": "0.1.0",
+  "description": "Signal K plugin that monitors and controls an Alpicool (Brass Monkey / white-label K25-board) Bluetooth compressor fridge/freezer over BLE — publishes temperature, target setpoint, battery voltage and power/Eco-Max state to Signal K, and lets a Signal K client set the target temperature and power over BLE. Uses BlueZ via DBus (node-ble); no pairing.",
+  "main": "index.js",
+  "scripts": {
+    "test": "node --test"
+  },
+  "keywords": [
+    "signalk-node-server-plugin",
+    "signalk-category-utility",
+    "signalk-category-hardware",
+    "alpicool",
+    "brass-monkey",
+    "fridge",
+    "freezer",
+    "refrigerator",
+    "bluetooth",
+    "ble",
+    "marine"
+  ],
+  "signalk-plugin-enabled-by-default": false,
+  "author": "Dennis Milton <dmtamsen@gmail.com>",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/dennismilton/signalk-alpicool.git"
+  },
+  "bugs": {
+    "url": "https://github.com/dennismilton/signalk-alpicool/issues"
+  },
+  "homepage": "https://github.com/dennismilton/signalk-alpicool#readme",
+  "files": [
+    "index.js",
+    "lib/",
+    "README.md",
+    "LICENSE",
+    "INSTALL.md"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "node-ble": "1.13.0"
+  }
+}
