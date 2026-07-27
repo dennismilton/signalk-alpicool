@@ -1,0 +1,65 @@
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [0.2.0] - 2026-07-27
+
+### Changed
+
+- **BLE transport replaced**: `node-ble` → [`webbluetooth`](https://github.com/thegecko/webbluetooth)
+  (Web Bluetooth API over SimpleBLE). On Linux this still talks BlueZ over DBus, so the
+  deployment model is unchanged — works inside a Dockerised Signal K server with
+  `/run/dbus` + `/var/run/dbus` mounted; no raw HCI socket, `CAP_NET_RAW`, or root.
+- `webbluetooth` is pinned to the `^4.x` line (`@bsd-3` release line, SimpleBLE 0.7.1,
+  BSD-3-Clause). The default `3.x` line ships SimpleBLE 0.6.1 (2022), whose BlueZ
+  scanner finds no devices against current BlueZ releases.
+
+### Fixed
+
+- **Security advisories cleared** (the reason for the transport swap): `node-ble` is
+  hard-wired to the unmaintained `dbus-next` (last published 2022), whose transitive
+  tree (`usocket` → old `node-gyp` → `request`/`form-data`/`tar`/…, `xml2js` <0.5)
+  carried 15 npm audit findings — 3 critical, 5 high, 7 moderate — and got the plugin
+  flagged by the Signal K appstore security scan. The new dependency tree audits clean
+  (0 vulnerabilities).
+- BLE command writes now pass an exact-sized `ArrayBuffer` to the characteristic.
+  `webbluetooth` reads `value.buffer` without honouring `byteOffset`/`byteLength`, and
+  pooled Node `Buffer`s share an 8 KB slab — the fridge received the whole slab as
+  garbage after the first write and dropped the connection.
+
+### Notes for upgraders
+
+- No configuration changes; all Signal K paths, PUT handlers, and plugin options are
+  unchanged.
+- Prebuilt native binaries cover Linux x64/arm64 (also macOS, Windows). 32-bit OSes
+  (e.g. legacy Pi OS armv7) fall back to a local cmake build — use a 64-bit OS.
+- If the plugin is stuck at `scanning` after an unclean restart, a stale BlueZ GATT
+  link can keep the fridge from advertising — clear it with
+  `bluetoothctl disconnect <MAC>`.
+
+## [0.1.0] - 2026-07-21
+
+### Added
+
+- Initial release: Signal K plugin to monitor and control an Alpicool / Brass Monkey
+  (white-label K25-board) BLE compressor fridge/freezer, via BlueZ over DBus
+  (`node-ble`), no pairing (the vendor GATT protocol is unauthenticated).
+- Publishes as Signal K deltas (SI units, with `units` meta):
+  - dual-zone temperatures + target setpoints (`environment.inside.refrigerator.*`,
+    `environment.inside.freezer.*`), zones mapped by value (colder zone → freezer path);
+    single-zone units publish only the refrigerator path
+  - power state and run mode (`.state`, `.mode`)
+  - battery voltage + state of charge (`electrical.batteries.<id>.*`)
+- Optional control (off by default): PUT handlers for target temperature per zone
+  (BLE 0x05/0x06) and power on/off (0x02 bulk-set built from last full status).
+- Robust transport: reconnect with exponential backoff, per-attempt connect timeouts,
+  retry-while-scanning for the fridge's intermittent advertising, ATT-MTU frame
+  reassembly (`FE FE` resync), bind handshake after connect.
+- Protocol codec (`lib/protocol.js`) with 17 unit tests (`node --test`, no BLE
+  hardware needed).
+
+[0.2.0]: https://github.com/dennismilton/signalk-alpicool/compare/v0.1.0...v0.2.0
+[0.1.0]: https://github.com/dennismilton/signalk-alpicool/releases/tag/v0.1.0

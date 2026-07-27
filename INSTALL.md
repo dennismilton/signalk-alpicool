@@ -17,7 +17,8 @@ Restart the server, then open **Server → Plugin Config → Alpicool BLE fridge
 
 ## 2. Bluetooth access
 
-The plugin uses **BlueZ over DBus** via [node-ble](https://github.com/chrvadala/node-ble).
+The plugin uses the **Web Bluetooth API** via [webbluetooth](https://github.com/thegecko/webbluetooth)
+(SimpleBLE — **BlueZ over DBus** on Linux; prebuilt binaries for linux x64/arm64).
 It needs to reach the host's DBus system bus and a working BLE adapter.
 
 **Bare-metal (Pi OS / Debian):** BlueZ is already present. Ensure the adapter is up:
@@ -67,8 +68,9 @@ Copy the MAC (`AA:BB:CC:DD:EE:FF`) into the plugin config. No pairing needed.
 
 ## Troubleshooting
 
-- **`node-ble not available` in the log** — the native DBus dependency didn't install;
-  reinstall the plugin (npm) so `node-ble` is present.
+- **`webbluetooth not available` in the log** — the native BLE dependency didn't install;
+  reinstall the plugin (npm) so `webbluetooth` is present. On platforms without a prebuilt
+  binary (e.g. 32-bit Pi OS) npm falls back to a local cmake build — use a 64-bit OS.
 - **Stuck on `Connecting…`** — the MAC is wrong or the fridge is out of range/off. Re-scan
   with `bluetoothctl`. The plugin retries with backoff; it never crashes the server.
 - **`fridge not connected` on a PUT** — wait for the status to read `Connected`; control

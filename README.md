@@ -11,8 +11,9 @@ target temperature and turn the fridge on/off over BLE**.
 
 - No extra hardware — talks to the fridge from the Pi/host BLE adapter.
 - No pairing and no PIN — the Alpicool BLE protocol is unauthenticated.
-- Talks BlueZ over **DBus** ([node-ble](https://github.com/chrvadala/node-ble)), so it
-  works inside a Dockerised Signal K server that mounts `/run/dbus` + `/var/run/dbus`
+- Uses the **Web Bluetooth API** ([webbluetooth](https://github.com/thegecko/webbluetooth)/
+  SimpleBLE — BlueZ over **DBus** on Linux), so it works inside a Dockerised Signal K
+  server that mounts `/run/dbus` + `/var/run/dbus`
   (no raw HCI socket / `CAP_NET_RAW` / root needed).
 
 ## What it publishes

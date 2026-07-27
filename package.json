@@ -1,7 +1,7 @@
 {
   "name": "signalk-alpicool",
-  "version": "0.1.0",
-  "description": "Signal K plugin that monitors and controls an Alpicool (Brass Monkey / white-label K25-board) Bluetooth compressor fridge/freezer over BLE — publishes temperature, target setpoint, battery voltage and power/Eco-Max state to Signal K, and lets a Signal K client set the target temperature and power over BLE. Uses BlueZ via DBus (node-ble); no pairing.",
+  "version": "0.2.0",
+  "description": "Signal K plugin that monitors and controls an Alpicool (Brass Monkey / white-label K25-board) Bluetooth compressor fridge/freezer over BLE — publishes temperature, target setpoint, battery voltage and power/Eco-Max state to Signal K, and lets a Signal K client set the target temperature and power over BLE. Uses the Web Bluetooth API (webbluetooth/SimpleBLE, BlueZ via DBus on Linux); no pairing.",
   "main": "index.js",
   "scripts": {
     "test": "node --test"
@@ -35,12 +35,13 @@
     "lib/",
     "README.md",
     "LICENSE",
-    "INSTALL.md"
+    "INSTALL.md",
+    "CHANGELOG.md"
   ],
   "engines": {
     "node": ">=18"
   },
   "dependencies": {
-    "node-ble": "1.13.0"
+    "webbluetooth": "^4.6.0"
   }
 }

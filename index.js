@@ -7,7 +7,8 @@
 //     Signal K deltas (SI units: Kelvin, Volts, ratio).
 //   - Registers PUT handlers so a Signal K client can SET the target temperature
 //     (BLE 0x05/0x06) and power on/off (BLE 0x02) over Bluetooth.
-// BLE via BlueZ/DBus (node-ble) — no pairing (the protocol is unauthenticated).
+// BLE via Web Bluetooth (webbluetooth/SimpleBLE — BlueZ/DBus on Linux) — no
+// pairing (the protocol is unauthenticated).
 // See lib/protocol.js for the frame codec and docs/internal/RESEARCH.md §4.
 
 const protocol = require('./lib/protocol');
