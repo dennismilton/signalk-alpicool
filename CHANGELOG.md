@@ -5,6 +5,22 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.1] - 2026-07-30
+
+### Fixed
+
+- **Plugin no longer dies silently after a missed scan window.** `requestDevice()` is
+  now raced against a timeout (`discoverMs + 5 s`) so a scan that finds no fridge always
+  fails loudly and reconnects. Cause: `webbluetooth` sets its internal `found` flag for
+  *any* advertising device when `acceptAllDevices` is used — before our `deviceFound`
+  MAC filter is consulted (`dist/bluetooth.js`: `if (deviceInfo) { found = true; … }`).
+  When the scan window expires its scanner timeout calls `cancelRequest()` but skips the
+  `if (!found) reject(…)`, so the promise never settles. With any other BLE beacon in
+  range — a boat always has some — one scan window that the fridge did not advertise in
+  left `_connectLoop()` awaiting forever: no rejection, no backoff, no reconnect and no
+  log line, so the plugin looked "installed and enabled" while publishing nothing until
+  the Signal K server was restarted.
+
 ## [0.2.0] - 2026-07-27
 
 ### Changed
