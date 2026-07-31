@@ -5,6 +5,26 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.2] - 2026-07-31
+
+### Fixed
+
+- **The remaining BLE calls can no longer wedge the plugin.** `getPrimaryService()`,
+  both `getCharacteristic()` calls and `startNotifications()` are now raced against a
+  10 s timeout, same as `connect()` and the scan in 0.2.1. These sit after a successful
+  connect, so they were never implicated in the observed failure — but they are the same
+  hang class: if the fridge drops between `gatt.connect()` returning and service
+  discovery completing, the underlying promise never settles, and an unsettled promise
+  in `_connectLoop()` means no rejection, no backoff, no reconnect and no log line. The
+  plugin reports "enabled" and publishes nothing until the Signal K server restarts.
+  A timeout turns that silent wedge into a logged error that the existing retry loop
+  already knows how to recover from.
+
+### Added
+
+- `timeout.test.js` — covers the case that matters: a promise that *never* settles must
+  still reject, name the call that hung, and not leak its timer.
+
 ## [0.2.1] - 2026-07-30
 
 ### Fixed
