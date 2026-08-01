@@ -38,6 +38,11 @@ module.exports = function (app) {
   let options = {};
   let ble = null;
   let pollTimer = null;
+  let bindTimer = null;
+  // Set by onNotify when the fridge answers a query — proof that no bind is needed.
+  let sawStatusThisConnection = false;
+  // How long to wait for the fridge to answer before falling back to a BIND.
+  const BIND_FALLBACK_MS = 6000;
   // Last full decoded status (needs the settings block) — required to build a
   // 0x02 bulk-set that only flips power/mode without clobbering other settings.
   let lastStatus = null;
@@ -200,6 +205,7 @@ module.exports = function (app) {
       // status (with sensors) so control writes can be built from it.
       if (r.cmd === protocol.CMD.QUERY || r.cmd === protocol.CMD.SET || r.cmd === protocol.CMD.RESET) {
         app.debug(`status: temp=${r.temperature} target=${r.targetTemperature} batt=${r.batteryVoltage}V power=${r.power}`);
+        sawStatusThisConnection = true;   // answered without a bind — cancels the fallback
         lastStatus = { ...lastStatus, ...r };
         publishStatus(lastStatus);
       } else if (r.cmd === protocol.CMD.SET_TARGET_1 || r.cmd === protocol.CMD.SET_TARGET_2) {
@@ -278,14 +284,29 @@ module.exports = function (app) {
     ble.on('connected', async () => {
       reassembler = new protocol.FrameReassembler();   // fresh frame buffer per connection
       app.setPluginStatus(`Connected to fridge ${options.macAddress}`);
-      // Alpicool needs a BIND handshake after connect before it answers queries.
-      try {
-        await ble.write(protocol.buildBind());
-        await new Promise((r) => setTimeout(r, 1000));
-      } catch (e) {
-        app.debug(`bind failed: ${e.message}`);
-      }
-      poll(); // immediate status after bind
+
+      // BIND IS A LAST RESORT, NOT A HANDSHAKE. Writing 0x00 makes the fridge
+      // display "APP" and wait for the user to accept a pairing at the unit —
+      // and this ran on EVERY connect, so every reconnect nagged the owner at
+      // the fridge. Observed on a real K25: queries are answered fine with no
+      // bind ever accepted, so the previous "Alpicool needs a BIND handshake
+      // before it answers queries" was wrong for at least this firmware.
+      // So: poll first, and only bind if the fridge actually stays silent —
+      // once per connection, never repeatedly.
+      sawStatusThisConnection = false;
+      poll();
+      if (bindTimer) clearTimeout(bindTimer);
+      bindTimer = setTimeout(async () => {
+        if (sawStatusThisConnection) return;   // it answered; no bind needed
+        app.debug('no status after connect — sending one BIND (fridge may show APP)');
+        try {
+          await ble.write(protocol.buildBind());
+          await new Promise((r) => setTimeout(r, 1000));
+          poll();
+        } catch (e) {
+          app.debug(`bind failed: ${e.message}`);
+        }
+      }, BIND_FALLBACK_MS);
     });
     ble.on('disconnected', () => app.setPluginStatus(`Disconnected — reconnecting to ${options.macAddress}`));
     ble.start();
@@ -311,6 +332,8 @@ module.exports = function (app) {
   plugin.stop = function () {
     if (pollTimer) clearInterval(pollTimer);
     pollTimer = null;
+    if (bindTimer) clearTimeout(bindTimer);
+    bindTimer = null;
     if (ble) {
       ble.removeAllListeners();
       ble.stop().catch(() => {});

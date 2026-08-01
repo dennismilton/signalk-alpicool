@@ -5,6 +5,22 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.3] - 2026-08-01
+
+### Fixed
+
+- **The fridge no longer shows "APP" on every reconnect.** `BIND` (command `0x00`) was
+  written unconditionally inside the `connected` handler, so every reconnect asked the
+  fridge to pair again — the unit displays `APP` and waits for the owner to accept at the
+  appliance. Reported by the owner of a real K25: the fridge answers `QUERY` normally with
+  no bind ever accepted, so the previous assumption ("Alpicool needs a BIND handshake
+  after connect before it answers queries") is wrong for at least this firmware, and the
+  hardened reconnect loop in 0.2.1/0.2.2 made the nagging *more* frequent.
+  Bind is now a **fallback, not a handshake**: on connect the plugin polls first and only
+  sends one `BIND` if no status frame arrives within 6 s — so a unit that genuinely needs
+  binding still works, and a unit that doesn't is never asked. The fallback fires at most
+  once per connection and its timer is cleared on stop.
+
 ## [0.2.2] - 2026-07-31
 
 ### Fixed
