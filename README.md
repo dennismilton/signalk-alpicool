@@ -63,6 +63,35 @@ PUT /signalk/v1/api/vessels/self/environment/inside/refrigerator/targetTemperatu
 
 With control disabled the plugin is strictly read-only.
 
+## Resilience & plugin status
+
+BLE links to these fridges fail in two distinct ways, and the plugin defends against both:
+
+- **The link drops** (fridge out of range, adapter reset, …) — the transport reconnects
+  with exponential backoff (3 s → 60 s), retrying the connect around the fridge's
+  intermittent advertising, with every scan/connect/GATT call under a timeout so a hung
+  BLE promise can never wedge the plugin.
+- **The link stays up but goes silent** — the socket looks connected while the fridge has
+  stopped answering. A **data watchdog** guards this: the plugin records when every status
+  frame arrives, and if nothing lands for **3× the poll interval** it declares the link
+  dead regardless of socket state, forces a disconnect and lets the reconnect loop
+  recover. After 3 forced reconnects with no data in between the plugin goes into an
+  **error state** so the problem is visible on the server dashboard; it returns to normal
+  as soon as a reading arrives.
+
+The plugin status line (Server → Plugin Config / Dashboard) reports **data freshness, not
+just socket state** — e.g. `Connected — last reading 30s ago`, `Connected but silent for
+2min — forced reconnect (1/3)`, or `Disconnected — reconnecting (last reading 5min ago)`.
+A healthy-looking status can therefore be trusted: it goes stale when the data does.
+
+### The fridge accepts only ONE Bluetooth connection
+
+This is a hardware constraint, not a plugin setting: while the **Alpicool phone app** (or
+any other device) is connected, the plugin cannot connect at all — and vice versa. When
+connect attempts keep failing, the plugin status says so explicitly and suggests closing
+the phone app. If readings stop while everything looks fine, the phone app being open
+nearby is the first thing to check.
+
 ## Finding the fridge's BLE MAC address
 
 The fridge advertises a BLE name of **`WT-0001`**, or one starting with **`A1-` / `AK1-` /
@@ -123,11 +152,14 @@ MIT — see [LICENSE](LICENSE).
 
 ## Protocol gotchas (verified on real hardware, 2026-07-20)
 
-Two things are essential and easy to miss (both cost real debugging time):
+Three things are essential and easy to miss (all cost real debugging time):
 
-1. **BIND handshake.** After connecting you MUST send a BIND (`0x00`) frame before
-   the fridge answers a QUERY. On some units the display shows `APP` and you press
-   the pairing button once the first time. (Ref: Gruni22/alpicool_ha_ble.)
+1. **BIND is a fallback, not a handshake.** Some units answer QUERY straight away with
+   no BIND (`0x00`) ever sent; others stay silent until one is accepted (the display
+   shows `APP` and you press the pairing button once). Sending BIND unconditionally on
+   every connect nags the owner at the fridge on each reconnect — so this plugin polls
+   first and only sends a single BIND if no status arrives within 6 s.
+   (Ref: Gruni22/alpicool_ha_ble; fallback behaviour verified on a real K25.)
 2. **Write-without-response.** The write characteristic `0x1235` only permits
    *write-without-response* (`command`). Using write-with-response (`request`) fails
    with `Write not permitted` and every poll silently drops.

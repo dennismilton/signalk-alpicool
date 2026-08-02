@@ -5,6 +5,39 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **Data watchdog — connected-but-silent is now detected and recovered.** Every guard
+  so far defended the socket (scan/connect/GATT timeouts, reconnect backoff); nothing
+  watched whether status frames actually arrived, so a link that stayed nominally up
+  while the fridge stopped answering left the plugin polling into the void forever —
+  recovery depended entirely on the BLE stack firing `disconnected`. The plugin now
+  records the arrival time of every parsed status frame; if none lands for **3× the
+  poll interval** (one missed poll can be an RF blip, two can straddle a slow answer,
+  three means the fridge has stopped talking) it forces a disconnect and lets the
+  existing backoff loop reconnect. The watchdog is armed per connection — the quiet
+  window right after connect shares the same budget instead of tripping early — and is
+  fully torn down on disconnect and plugin stop (`tests/watchdog.test.js`, fake-timer
+  driven, no sleeps).
+- **Plugin goes red when blind.** After 3 watchdog-forced reconnects with no data in
+  between, the plugin reports an error (`setPluginError`) instead of looking healthy;
+  it recovers to a normal status as soon as a reading arrives.
+- **Connection-contention hint.** The fridge accepts exactly ONE BLE connection, so an
+  open Alpicool phone app blocks the plugin entirely. After 3 consecutive failed
+  connect cycles the status now says so in words ("close the phone app") instead of
+  looping "reconnecting" silently.
+
+### Changed
+
+- **The status line reports data freshness, not socket state.** `Connected — last
+  reading 30s ago` / `Connected but silent for 2min — forced reconnect (1/3)` /
+  `Disconnected — reconnecting (last reading 5min ago)`, refreshed every poll — a
+  status that can go stale instead of claiming "Connected" after hours of silence.
+- A failed poll write is now logged as an error, not at debug level — it is usually
+  the first visible symptom of a dying link.
+
 ## [0.2.3] - 2026-08-01
 
 ### Fixed

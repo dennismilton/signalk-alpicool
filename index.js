@@ -13,8 +13,31 @@
 
 const protocol = require('./lib/protocol');
 const { FridgeBLE } = require('./lib/ble');
+const { DataWatchdog } = require('./lib/watchdog');
 
 const ISO = (d) => new Date(d).toISOString();
+
+// Data watchdog: no status frame for this many poll intervals ⇒ the link is
+// dead no matter what the socket says, so force a reconnect. 3× because one
+// unanswered poll can be an RF blip and two can straddle a slow answer, but
+// three consecutive unanswered polls means the fridge has stopped talking on
+// a connection that still claims to be up — and reconnecting is cheap.
+const WATCHDOG_POLL_MULTIPLE = 3;
+// Go red (setPluginError) after this many watchdog-forced reconnects with no
+// data in between: by then reconnecting has been tried and the cause is
+// outside the plugin (fridge off, out of range, or another device holding
+// the fridge's single BLE connection).
+const WATCHDOG_ERROR_STRIKES = 3;
+// Mention BLE-connection contention after this many consecutive failed
+// connect cycles — the fridge accepts exactly ONE BLE connection, and the
+// most common reason connects keep failing is the phone app holding it.
+const CONTENTION_HINT_AFTER = 3;
+
+// Human-readable "how long ago" for status lines.
+function agoStr(ms) {
+  const s = Math.round(ms / 1000);
+  return s < 90 ? `${s}s` : `${Math.round(s / 60)}min`;
+}
 
 // --- temperature helpers (fridge whole-degree C/F <-> SI Kelvin) -----------
 function fridgeToKelvin(v, unit) {
@@ -39,6 +62,12 @@ module.exports = function (app) {
   let ble = null;
   let pollTimer = null;
   let bindTimer = null;
+  let watchdog = null;
+  // When the last parsed status frame landed (ms epoch) — data freshness, the
+  // thing the plugin status reports instead of mere socket state.
+  let lastFrameAt = null;
+  // Consecutive watchdog-forced reconnects with no data in between.
+  let blindStrikes = 0;
   // Set by onNotify when the fridge answers a query — proof that no bind is needed.
   let sawStatusThisConnection = false;
   // How long to wait for the fridge to answer before falling back to a BIND.
@@ -206,6 +235,11 @@ module.exports = function (app) {
       if (r.cmd === protocol.CMD.QUERY || r.cmd === protocol.CMD.SET || r.cmd === protocol.CMD.RESET) {
         app.debug(`status: temp=${r.temperature} target=${r.targetTemperature} batt=${r.batteryVoltage}V power=${r.power}`);
         sawStatusThisConnection = true;   // answered without a bind — cancels the fallback
+        lastFrameAt = Date.now();
+        if (watchdog) watchdog.frame();
+        // Data is flowing again — recover from red immediately.
+        blindStrikes = 0;
+        app.setPluginStatus(`Connected — receiving data (last reading just now)`);
         lastStatus = { ...lastStatus, ...r };
         publishStatus(lastStatus);
       } else if (r.cmd === protocol.CMD.SET_TARGET_1 || r.cmd === protocol.CMD.SET_TARGET_2) {
@@ -215,13 +249,42 @@ module.exports = function (app) {
     }
   }
 
+  // While red, ordinary status updates must not paper over the error — only a
+  // real status frame (which resets blindStrikes) clears it.
+  function setStatusUnlessRed(msg) {
+    if (blindStrikes < WATCHDOG_ERROR_STRIKES) app.setPluginStatus(msg);
+  }
+
   async function poll() {
     if (!ble || !ble.connected) return;
+    // Refresh data freshness in the status each poll so it can go visibly
+    // stale ("last reading 4min ago") instead of claiming Connected forever.
+    if (lastFrameAt) setStatusUnlessRed(`Connected — last reading ${agoStr(Date.now() - lastFrameAt)} ago`);
     try {
       await ble.write(protocol.buildQuery());
     } catch (e) {
-      app.debug(`poll write failed: ${e.message}`);
+      // A failed poll write is a real signal (the link is probably dying, and
+      // the watchdog is already counting down) — not a debug-level footnote.
+      app.error(`poll write failed: ${e.message}`);
     }
+  }
+
+  // The data watchdog says the link is up but no frames have arrived for
+  // WATCHDOG_POLL_MULTIPLE poll intervals: force a disconnect and let the
+  // existing backoff loop reconnect. After WATCHDOG_ERROR_STRIKES blind
+  // cycles, surface it as a plugin error instead of looking healthy.
+  function onWatchdogStale(silentMs) {
+    blindStrikes += 1;
+    app.error(`no data from fridge for ${agoStr(silentMs)} despite an open connection — forcing reconnect (${blindStrikes}/${WATCHDOG_ERROR_STRIKES} before error)`);
+    const b = ble;
+    if (!b) return;
+    b.forceReconnect().then(() => {
+      if (blindStrikes >= WATCHDOG_ERROR_STRIKES) {
+        app.setPluginError(`No data from fridge despite ${blindStrikes} reconnects — check the fridge is on and in range, and close the Alpicool phone app (the fridge accepts only one BLE connection)`);
+      } else {
+        app.setPluginStatus(`Connected but silent for ${agoStr(silentMs)} — forced reconnect (${blindStrikes}/${WATCHDOG_ERROR_STRIKES})`);
+      }
+    }).catch((e) => app.error(`watchdog reconnect failed: ${e.message}`));
   }
 
   // --- PUT handlers ---------------------------------------------------------
@@ -283,7 +346,8 @@ module.exports = function (app) {
     ble.on('notify', onNotify);
     ble.on('connected', async () => {
       reassembler = new protocol.FrameReassembler();   // fresh frame buffer per connection
-      app.setPluginStatus(`Connected to fridge ${options.macAddress}`);
+      if (watchdog) watchdog.connected();
+      setStatusUnlessRed(`Connected to fridge ${options.macAddress} — waiting for first reading`);
 
       // BIND IS A LAST RESORT, NOT A HANDSHAKE. Writing 0x00 makes the fridge
       // display "APP" and wait for the user to accept a pairing at the unit —
@@ -308,11 +372,28 @@ module.exports = function (app) {
         }
       }, BIND_FALLBACK_MS);
     });
-    ble.on('disconnected', () => app.setPluginStatus(`Disconnected — reconnecting to ${options.macAddress}`));
+    ble.on('disconnected', () => {
+      if (watchdog) watchdog.disconnected();   // reconnect loop owns recovery while down
+      const ago = lastFrameAt ? ` (last reading ${agoStr(Date.now() - lastFrameAt)} ago)` : '';
+      setStatusUnlessRed(`Disconnected — reconnecting to ${options.macAddress}${ago}`);
+    });
+    ble.on('connectFailed', (streak) => {
+      // The fridge accepts exactly ONE BLE connection — when connects keep
+      // failing, the likeliest cause is the phone app holding it. Say so
+      // instead of looping "reconnecting" silently forever.
+      if (streak >= CONTENTION_HINT_AFTER) {
+        setStatusUnlessRed(`Cannot reach fridge (${streak} failed attempts) — if the Alpicool phone app is open, close it: the fridge accepts only one BLE connection`);
+      }
+    });
     ble.start();
 
     const periodMs = Math.max(5, options.pollInterval) * 1000;
     pollTimer = setInterval(poll, periodMs);
+    watchdog = new DataWatchdog({
+      staleMs: WATCHDOG_POLL_MULTIPLE * periodMs,
+      checkMs: periodMs,
+      onStale: onWatchdogStale,
+    });
 
     if (options.enableControl) {
       const p = paths();
@@ -334,12 +415,18 @@ module.exports = function (app) {
     pollTimer = null;
     if (bindTimer) clearTimeout(bindTimer);
     bindTimer = null;
+    if (watchdog) {
+      watchdog.stop();   // must not leak a tick against the next start's connection
+      watchdog = null;
+    }
     if (ble) {
       ble.removeAllListeners();
       ble.stop().catch(() => {});
       ble = null;
     }
     lastStatus = null;
+    lastFrameAt = null;
+    blindStrikes = 0;
     app.setPluginStatus('Stopped');
   };
 
