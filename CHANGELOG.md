@@ -9,6 +9,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Self-heal for orphaned BLE connections — the "works until a restart, then silent
+  forever" failure.** BlueZ runs on the host and outlives the plugin process (in Docker
+  it is reached over the mounted D-Bus socket), so a process that is killed rather than
+  stopped cleanly leaves BlueZ holding the fridge's single BLE connection. A connected
+  device does not advertise, so every scan after that fails with a misleading
+  `scan timed out` while `bluetoothctl info` shows `Connected: yes` — previously only
+  curable by hand (`bluetoothctl disconnect`, noted in the 0.2.0 release notes). The
+  plugin now checks with BlueZ **before every scan** whether the fridge is already
+  connected on this host and releases the link automatically, whoever orphaned it.
+  webbluetooth/SimpleBLE cannot see this state at all (it only surfaces advertising or
+  paired devices), so the check speaks D-Bus directly via a new minimal, zero-dependency
+  BlueZ client (`lib/bluez.js`, unit-tested against a scripted fake bus — no new npm
+  dependencies). Safe by construction: BlueZ only knows links made through this host's
+  adapter, so the self-heal can never disconnect the owner's phone.
+- **The already-connected condition is named in the status and the log.** Instead of a
+  bare `scan timed out`, the status now reads e.g. `Fridge was already connected on this
+  computer's Bluetooth (link left by an earlier run) — released it, reconnecting`, and if
+  the link cannot be released it says so and gives the manual fallback
+  (`bluetoothctl disconnect <MAC>`). Sibling of the existing phone-app contention hint.
+
 - **Data watchdog — connected-but-silent is now detected and recovered.** Every guard
   so far defended the socket (scan/connect/GATT timeouts, reconnect backoff); nothing
   watched whether status frames actually arrived, so a link that stayed nominally up
@@ -30,6 +50,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   open Alpicool phone app blocks the plugin entirely. After 3 consecutive failed
   connect cycles the status now says so in words ("close the phone app") instead of
   looping "reconnecting" silently.
+
+### Fixed
+
+- **`plugin.stop()` now tears the BLE link down deterministically.** webbluetooth's
+  `gatt.disconnect()` is fire-and-forget (the underlying BlueZ call is neither awaited
+  nor error-checked), so even a clean stop could leave the link open. Stop now also asks
+  BlueZ directly and waits for the disconnect to complete, and `plugin.stop()` returns
+  that promise — an ordinary plugin restart can no longer orphan the fridge's single
+  connection. (A SIGKILL still can; that is exactly what the start-time self-heal covers.)
 
 ### Changed
 

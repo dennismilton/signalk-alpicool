@@ -13,6 +13,9 @@ User-facing docs: [README.md](README.md), [INSTALL.md](INSTALL.md).
   MAC, reconnect with backoff, `withTimeout` around every GATT call, `forceReconnect()`.
 - `lib/watchdog.js` — `DataWatchdog`: staleness detection over parsed status frames,
   injectable clock/timers for tests.
+- `lib/bluez.js` — minimal zero-dependency BlueZ D-Bus client (hand-rolled wire
+  protocol, unit-tested like the codec): detects and releases an orphaned
+  connection that webbluetooth cannot even see.
 - `tests/` + `timeout.test.js` — `npm test` (`node --test`), no Bluetooth hardware
   needed, no real sleeps.
 
@@ -37,6 +40,17 @@ User-facing docs: [README.md](README.md), [INSTALL.md](INSTALL.md).
    go to `setPluginError`, and recover on the next parsed frame.
 6. **One BLE connection per fridge — hardware constraint.** The phone app holding the
    connection makes every connect fail; status must name this case, not loop silently.
+   The constraint has a second face: **BlueZ outlives the plugin process** (host daemon,
+   mounted dbus socket in Docker), so a killed process leaves BlueZ holding the fridge's
+   connection — a connected device never advertises, so every later scan times out
+   forever while `bluetoothctl info` says `Connected: yes`. webbluetooth/SimpleBLE
+   cannot see that state (it surfaces only advertising or paired devices), which is why
+   `lib/bluez.js` asks BlueZ directly over D-Bus: before every scan, release any
+   existing link to the fridge (self-heal); on `stop()`, release it deterministically
+   (webbluetooth's `gatt.disconnect()` is fire-and-forget). Safe by construction: BlueZ
+   `Connected` only reflects links via THIS host's adapter, so the self-heal can never
+   kick the owner's phone. Status must name this case in words, not report a bare
+   "scan timed out".
 7. **Never throw out of the reconnect loop** — a BLE failure must not crash the
    Signal K server.
 8. **Notify frames fragment and concatenate.** Reassemble by `FE FE <len>` before

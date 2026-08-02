@@ -65,7 +65,8 @@ With control disabled the plugin is strictly read-only.
 
 ## Resilience & plugin status
 
-BLE links to these fridges fail in two distinct ways, and the plugin defends against both:
+BLE links to these fridges fail in three distinct ways, and the plugin defends against all
+of them:
 
 - **The link drops** (fridge out of range, adapter reset, …) — the transport reconnects
   with exponential backoff (3 s → 60 s), retrying the connect around the fridge's
@@ -79,6 +80,17 @@ BLE links to these fridges fail in two distinct ways, and the plugin defends aga
   and lets the reconnect loop recover. After 3 forced reconnects with no data in between the plugin goes into an
   **error state** so the problem is visible on the server dashboard; it returns to normal
   as soon as a reading arrives.
+- **A previous run left the link open** — BlueZ runs on the host and outlives the plugin
+  process (especially in Docker, where it is reached over the mounted D-Bus socket). If
+  the process is killed rather than stopped cleanly, BlueZ keeps holding the fridge's
+  single BLE connection — and a connected device does not advertise, so every scan after
+  that times out forever while `bluetoothctl info` shows `Connected: yes`. The plugin
+  **self-heals**: before every scan it asks BlueZ directly (over D-Bus, no extra
+  dependencies) whether the fridge is already connected on this host, releases the
+  orphaned link, and says so in the status. `plugin.stop()` also releases the link
+  deterministically, so an ordinary restart never orphans it in the first place. This is
+  safe by construction: BlueZ only knows links made through this host's own adapter, so
+  the self-heal can never kick the owner's phone off the fridge.
 
 The plugin status line (Server → Plugin Config / Dashboard) reports **data freshness, not
 just socket state** — e.g. `Connected — last reading 30s ago`, `Connected but silent for
@@ -92,6 +104,14 @@ any other device) is connected, the plugin cannot connect at all — and vice ve
 connect attempts keep failing, the plugin status says so explicitly and suggests closing
 the phone app. If readings stop while everything looks fine, the phone app being open
 nearby is the first thing to check.
+
+The same constraint has a second face: a stale link **on the Signal K host itself**
+(orphaned by a killed process — see above). The two are distinguishable and the status
+names each one: a host-side link shows `Connected: yes` in `bluetoothctl info <MAC>` and
+is released automatically by the self-heal; a phone holding the fridge is invisible to
+the host's BlueZ and simply makes every scan and connect fail until the app is closed.
+If the self-heal ever cannot release a host-side link, the status says so and gives the
+manual fallback: `bluetoothctl disconnect <MAC>`.
 
 ## Finding the fridge's BLE MAC address
 

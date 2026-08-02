@@ -337,7 +337,9 @@ module.exports = function (app) {
 
     emitMeta();
 
-    ble = new FridgeBLE({
+    // plugin._bleFactory is a test seam — tests substitute a fake transport
+    // the same way the watchdog tests inject a fake clock.
+    ble = (plugin._bleFactory || ((o) => new FridgeBLE(o)))({
       mac: options.macAddress,
       log: (m) => app.debug(m),
       err: (m) => app.error(m),
@@ -375,6 +377,21 @@ module.exports = function (app) {
       if (watchdog) watchdog.disconnected();   // reconnect loop owns recovery while down
       const ago = lastFrameAt ? ` (last reading ${agoStr(Date.now() - lastFrameAt)} ago)` : '';
       setStatusUnlessRed(`Disconnected — reconnecting to ${options.macAddress}${ago}`);
+    });
+    ble.on('staleLink', (r) => {
+      // The sibling of the phone-app contention case: the fridge is PRESENT
+      // but a link on this computer (usually orphaned by an earlier run that
+      // was killed rather than stopped) holds its single BLE connection, so
+      // scans time out. Name it — a bare "scan timed out" sends the owner
+      // hunting for a missing fridge that is sitting there the whole time.
+      if (r.released) {
+        setStatusUnlessRed('Fridge was already connected on this computer\'s Bluetooth '
+          + '(link left by an earlier run) — released it, reconnecting');
+      } else {
+        setStatusUnlessRed('Fridge is present but ALREADY CONNECTED on this computer\'s Bluetooth '
+          + `and the link could not be released (${r.detail || 'unknown D-Bus error'}) — `
+          + `try: bluetoothctl disconnect ${options.macAddress}`);
+      }
     });
     ble.on('connectFailed', (streak) => {
       // The fridge accepts exactly ONE BLE connection — when connects keep
@@ -420,15 +437,22 @@ module.exports = function (app) {
       watchdog.stop();   // must not leak a tick against the next start's connection
       watchdog = null;
     }
+    let stopped = Promise.resolve();
     if (ble) {
       ble.removeAllListeners();
-      ble.stop().catch(() => {});
+      // Await the teardown: ble.stop() releases the fridge's single BLE
+      // connection via BlueZ and only resolves once it is down, so an
+      // ordinary plugin restart never orphans the link. (Returned so a
+      // server that awaits stop gets the guarantee; a SIGKILL is covered by
+      // the self-heal on the next start.)
+      stopped = ble.stop().catch(() => {});
       ble = null;
     }
     lastStatus = null;
     lastFrameAt = null;
     blindStrikes = 0;
     app.setPluginStatus('Stopped');
+    return stopped;
   };
 
   return plugin;
