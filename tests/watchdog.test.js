@@ -7,7 +7,7 @@
 // All timing is driven by a fake clock — no real sleeps.
 const test = require('node:test');
 const assert = require('node:assert');
-const { DataWatchdog } = require('../lib/watchdog.js');
+const { DataWatchdog, staleThresholdMs } = require('../lib/watchdog.js');
 
 // Minimal deterministic clock + interval scheduler.
 function fakeClock() {
@@ -125,6 +125,20 @@ test('stop leaves no timer behind', () => {
   assert.strictEqual(clock.pending(), 0, 'plugin stop must clear the watchdog timer');
   clock.advance(100000);
   assert.strictEqual(fired.length, 0, 'a stopped watchdog must never fire');
+});
+
+test('staleness threshold: 3x poll interval, capped for long intervals', () => {
+  // Normal configs self-scale at 3x…
+  assert.strictEqual(staleThresholdMs(30_000), 90_000, '30s poll → 90s threshold');
+  assert.strictEqual(staleThresholdMs(60_000), 180_000, '60s poll → 3min threshold');
+  // …but a long poll interval must not quietly disable the protection: the
+  // grace beyond one poll interval is capped (30min poll → 35min, not 90min)…
+  assert.strictEqual(staleThresholdMs(30 * 60_000), 35 * 60_000, 'cap: 30min poll → 35min, not 90min');
+  // …and the threshold always exceeds one poll interval, so a slow-poll
+  // config can never false-positive between two legitimately spaced answers.
+  for (const p of [5_000, 60_000, 10 * 60_000, 60 * 60_000]) {
+    assert.ok(staleThresholdMs(p) > p, `threshold must exceed the ${p}ms poll interval`);
+  }
 });
 
 test('connected() twice does not leak the first timer', () => {

@@ -13,16 +13,13 @@
 
 const protocol = require('./lib/protocol');
 const { FridgeBLE } = require('./lib/ble');
-const { DataWatchdog } = require('./lib/watchdog');
+const { DataWatchdog, staleThresholdMs } = require('./lib/watchdog');
 
 const ISO = (d) => new Date(d).toISOString();
 
-// Data watchdog: no status frame for this many poll intervals ⇒ the link is
-// dead no matter what the socket says, so force a reconnect. 3× because one
-// unanswered poll can be an RF blip and two can straddle a slow answer, but
-// three consecutive unanswered polls means the fridge has stopped talking on
-// a connection that still claims to be up — and reconnecting is cheap.
-const WATCHDOG_POLL_MULTIPLE = 3;
+// Data watchdog: no status frame for staleThresholdMs (3× the poll interval,
+// capped — see lib/watchdog.js) ⇒ the link is dead no matter what the socket
+// says, so force a reconnect and let the backoff loop recover.
 // Go red (setPluginError) after this many watchdog-forced reconnects with no
 // data in between: by then reconnecting has been tried and the cause is
 // outside the plugin (fridge off, out of range, or another device holding
@@ -95,8 +92,10 @@ module.exports = function (app) {
         pollInterval: {
           type: 'number',
           title: 'Poll interval (seconds)',
-          description: 'How often to query the fridge for status (BLE command 0x01).',
-          default: 30,
+          description: 'How often to query the fridge for status (BLE command 0x01). '
+            + 'Fridge temperatures move slowly — once a minute is plenty, and fewer '
+            + 'polls mean less traffic on the fridge\'s single BLE connection.',
+          default: 60,
           minimum: 5,
         },
         pathPrefix: {
@@ -269,9 +268,9 @@ module.exports = function (app) {
     }
   }
 
-  // The data watchdog says the link is up but no frames have arrived for
-  // WATCHDOG_POLL_MULTIPLE poll intervals: force a disconnect and let the
-  // existing backoff loop reconnect. After WATCHDOG_ERROR_STRIKES blind
+  // The data watchdog says the link is up but no frames have arrived within
+  // the staleness threshold: force a disconnect and let the existing backoff
+  // loop reconnect. After WATCHDOG_ERROR_STRIKES blind
   // cycles, surface it as a plugin error instead of looking healthy.
   function onWatchdogStale(silentMs) {
     blindStrikes += 1;
@@ -328,7 +327,7 @@ module.exports = function (app) {
   // --- lifecycle ------------------------------------------------------------
   plugin.start = function (opts) {
     options = Object.assign(
-      { pollInterval: 30, pathPrefix: 'environment.inside.refrigerator', batteryId: 'fridge', fridgeUnitFallback: 'C', enableControl: false },
+      { pollInterval: 60, pathPrefix: 'environment.inside.refrigerator', batteryId: 'fridge', fridgeUnitFallback: 'C', enableControl: false },
       opts || {}
     );
     if (!options.macAddress) {
@@ -390,8 +389,10 @@ module.exports = function (app) {
     const periodMs = Math.max(5, options.pollInterval) * 1000;
     pollTimer = setInterval(poll, periodMs);
     watchdog = new DataWatchdog({
-      staleMs: WATCHDOG_POLL_MULTIPLE * periodMs,
-      checkMs: periodMs,
+      staleMs: staleThresholdMs(periodMs),
+      // Check at most once a minute so detection stays timely even when the
+      // poll interval (and thus the threshold) is long.
+      checkMs: Math.min(periodMs, 60000),
       onStale: onWatchdogStale,
     });
 

@@ -17,7 +17,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   records the arrival time of every parsed status frame; if none lands for **3× the
   poll interval** (one missed poll can be an RF blip, two can straddle a slow answer,
   three means the fridge has stopped talking) it forces a disconnect and lets the
-  existing backoff loop reconnect. The watchdog is armed per connection — the quiet
+  existing backoff loop reconnect. The grace beyond one poll interval is capped at
+  5 minutes so a long poll interval cannot quietly disable the protection (a 30-minute
+  poll gets a 35-minute watchdog, not a 90-minute one). The watchdog is armed per connection — the quiet
   window right after connect shares the same budget instead of tripping early — and is
   fully torn down on disconnect and plugin stop (`tests/watchdog.test.js`, fake-timer
   driven, no sleeps).
@@ -37,6 +39,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   status that can go stale instead of claiming "Connected" after hours of silence.
 - A failed poll write is now logged as an error, not at debug level — it is usually
   the first visible symptom of a dying link.
+- **Default poll interval 30 s → 60 s.** Fridge temperatures move slowly, so nothing
+  observable is lost, and halving the polls halves the traffic on a radio that accepts
+  exactly one connection. Existing configs with an explicit value are unaffected.
 
 ## [0.2.3] - 2026-08-01
 

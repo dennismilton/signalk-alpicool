@@ -31,7 +31,8 @@ User-facing docs: [README.md](README.md), [INSTALL.md](INSTALL.md).
 5. **Defend the data, not just the socket.** The link can stay nominally connected
    while the fridge stops answering — no `disconnected` event ever fires. The
    `DataWatchdog` (armed per connection, 3× poll interval budget measured from
-   connect-or-last-frame) forces a disconnect so the backoff loop can recover. The
+   connect-or-last-frame, grace beyond one interval capped at 5 min — see
+   `staleThresholdMs`) forces a disconnect so the backoff loop can recover. The
    plugin status must reflect data freshness; after 3 blind reconnect cycles it must
    go to `setPluginError`, and recover on the next parsed frame.
 6. **One BLE connection per fridge — hardware constraint.** The phone app holding the

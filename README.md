@@ -73,9 +73,10 @@ BLE links to these fridges fail in two distinct ways, and the plugin defends aga
   BLE promise can never wedge the plugin.
 - **The link stays up but goes silent** — the socket looks connected while the fridge has
   stopped answering. A **data watchdog** guards this: the plugin records when every status
-  frame arrives, and if nothing lands for **3× the poll interval** it declares the link
-  dead regardless of socket state, forces a disconnect and lets the reconnect loop
-  recover. After 3 forced reconnects with no data in between the plugin goes into an
+  frame arrives, and if nothing lands for **3× the poll interval** (the extra beyond one
+  interval is capped at 5 minutes, so a long poll interval can't quietly disable the
+  protection) it declares the link dead regardless of socket state, forces a disconnect
+  and lets the reconnect loop recover. After 3 forced reconnects with no data in between the plugin goes into an
   **error state** so the problem is visible on the server dashboard; it returns to normal
   as soon as a reading arrives.
 
@@ -124,7 +125,7 @@ into `node_modules`. See [INSTALL.md](INSTALL.md) for Docker/DBus specifics and 
 | Setting | Default | Notes |
 |---|---|---|
 | Fridge BLE MAC address | — | Required. `AA:BB:CC:DD:EE:FF`. |
-| Poll interval (seconds) | 30 | How often to query status (BLE `0x01`). Min 5. |
+| Poll interval (seconds) | 60 | How often to query status (BLE `0x01`). Min 5. Fridge temps move slowly — once a minute is plenty, and fewer polls mean less traffic on the fridge's single BLE connection. |
 | Signal K path prefix — refrigerator (warmer zone) | `environment.inside.refrigerator` | Base for the warmer zone + state/mode. |
 | Signal K path prefix — freezer (colder zone) | `environment.inside.freezer` | Dual-zone units only; base for the colder zone. |
 | Battery id | `fridge` | `electrical.batteries.<id>` for voltage + state of charge. |
