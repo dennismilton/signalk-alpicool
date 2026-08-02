@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.4.0] - 2026-08-02
 
 ### Added
 
@@ -71,6 +71,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Default poll interval 30 s → 60 s.** Fridge temperatures move slowly, so nothing
   observable is lost, and halving the polls halves the traffic on a radio that accepts
   exactly one connection. Existing configs with an explicit value are unaffected.
+
+## [0.3.0] - not published
+
+A local build used to test the data watchdog on the boat before release. Its
+changes ship in 0.4.0; npm goes straight from 0.2.3 to 0.4.0.
 
 ## [0.2.3] - 2026-08-01
 
